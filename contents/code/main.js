@@ -26,6 +26,9 @@ function debug(...args) {
 function reportError(...args) {
     console.error("applicationswitcher:", ...args);
 }
+
+// wrap a caption or app name in single quotes so it stands apart in log messages
+function quoted(value) { return "'" + value + "'"; }
 debug("initializing");
 
 // Detect KDE version
@@ -106,7 +109,7 @@ function initializePrevActiveApp() {
             let app = getApp(active);
             if (app && app !== "") {
                 prevActiveApp = app;
-                debug("initialized with active app:", prevActiveApp);
+                debug("initialized with active app:", quoted(prevActiveApp));
                 return;
             }
         }
@@ -167,7 +170,7 @@ function updateAppGroups(current) {
     
     // Ensure appGroups[app] is an array before filtering
     if (!Array.isArray(appGroups[app])) {
-        debug("warning: appGroups[" + app + "] is not an array, resetting");
+        debug("warning: appGroups[" + quoted(app) + "] is not an array, resetting");
         appGroups[app] = [];
     }
     
@@ -176,7 +179,7 @@ function updateAppGroups(current) {
     
     if (Array.isArray(appGroups[app])) {
         debug("updating app group", appGroups[app].map(window =>
-            window && window.caption ? window.caption : "undefined window"
+            window && window.caption ? quoted(window.caption) : "undefined window"
         ));
     }
 }
@@ -214,12 +217,12 @@ function getAppGroup(current) {
     if (!Array.isArray(unfilteredAppGroup)) return [];
     
     debug("unfiltered app group", unfilteredAppGroup.map(window =>
-        window && window.caption ? window.caption : "undefined window"));
+        window && window.caption ? quoted(window.caption) : "undefined window"));
 
     let appGroup = unfilteredAppGroup.filter(getFilterConditions);
 
     debug("filtered app group", appGroup.map(window =>
-        window && window.caption ? window.caption : "undefined window"
+        window && window.caption ? quoted(window.caption) : "undefined window"
     ));
     return appGroup;
 }
@@ -234,8 +237,8 @@ function onWindowActivated(active) {
     try {
         if (!active) return;
         debug("---------");
-        debug("activated", active.caption);
-        debug("app", getApp(active));
+        debug("activated", quoted(active.caption));
+        debug("app", quoted(getApp(active)));
         // abort if application is ignored
         if (ignoredApps.includes(getApp(active))) {
             debug("ignored");
@@ -244,7 +247,7 @@ function onWindowActivated(active) {
         updateAppGroups(active);
 
         // if application was switched
-        debug("previous app", getPrevActiveApp());
+        debug("previous app", quoted(getPrevActiveApp()));
         if (getApp(active) != getPrevActiveApp()) {
             debug("app switched");
             setPrevActiveApp(active);
@@ -287,13 +290,13 @@ function onWindowActivated(active) {
                 if (window) {
                     try {
                         if (hasStackingOrder) {
-                            debug("auto-raising", window.caption, "at stack position", window.stackingOrder);
+                            debug("auto-raising", quoted(window.caption), "at stack position", window.stackingOrder);
                         } else {
-                            debug("auto-raising", window.caption);
+                            debug("auto-raising", quoted(window.caption));
                         }
                         setActiveWindow(window);
                     } catch (err) {
-                        reportError("error raising window", window.caption, ":", err);
+                        reportError("error raising window", quoted(window.caption), ":", err);
                     }
                 }
             }
@@ -307,7 +310,7 @@ function onWindowActivated(active) {
 function onWindowRemoved(removed) {
     try {
         if (!removed) return;
-        debug("removed", removed.caption);
+        debug("removed", quoted(removed.caption));
         for (let app of Object.keys(appGroups)) {
             if (!Array.isArray(appGroups[app])) continue;
             appGroups[app] = appGroups[app].filter(window => window != removed);
