@@ -61,7 +61,7 @@ If you are intending to have one mode for switching applications and one mode fo
 
 ## Tests
 
-The tests need only Node.js, bash and Python 3. They run without KWin, against mock workspace objects and stub commands, so nothing is installed and the desktop session is not touched. To run them all:
+The tests need Node.js, bash, Python 3, git and common core utilities such as `cmp`, `mktemp` and `timeout`. They run without KWin, against mock workspace objects and stub commands, so nothing is installed and the desktop session is not touched. To run them all:
 
 ```bash
 ./tests/run_all.sh
