@@ -30,14 +30,14 @@ const isKDE6 = typeof workspace.windowList === 'function';
 
 function isAppOnCurrentDesktopKDE6(window) {
     return window &&
-    (window.desktops && window.desktops.includes(workspace.currentDesktop)) ||
-    (window.desktops && window.desktops.length === 0);
+    ((window.desktops && window.desktops.includes(workspace.currentDesktop)) ||
+    (window.desktops && window.desktops.length === 0));
 }
 
 function isAppOnCurrentDesktopKDE5(window) {
     return window &&
-    (window.x11DesktopIds && window.x11DesktopIds.includes(workspace.currentDesktop)) ||
-    (window.x11DesktopIds && window.x11DesktopIds.length === 0);
+    ((window.x11DesktopIds && window.x11DesktopIds.includes(workspace.currentDesktop)) ||
+    (window.x11DesktopIds && window.x11DesktopIds.length === 0));
 }
 
 let activeWindow;
