@@ -18,6 +18,11 @@ const debugMode = readConfig("debugMode", false);
 function debug(...args) {
     if (debugMode) { console.debug("applicationswitcher:", ...args); }
 }
+
+// print caught errors whether or not debug mode is on
+function reportError(...args) {
+    console.error("applicationswitcher:", ...args);
+}
 debug("initializing");
 
 // Detect KDE version
@@ -99,7 +104,7 @@ function initializePrevActiveApp() {
             }
         }
     } catch (err) {
-        debug("error getting active window during initialization:", err);
+        reportError("error getting active window during initialization:", err);
     }
     
     // Fallback: use sentinel value that won't match any real app
@@ -136,7 +141,7 @@ try {
         debug("warning: windowList() did not return an array");
     }
 } catch (err) {
-    debug("error initializing app groups:", err);
+    reportError("error initializing app groups:", err);
 }
 
 // update app groups with given window
@@ -175,7 +180,7 @@ function isAppOnCurrentActivity(window) {
         return (window.activities && window.activities.includes(workspace.currentActivity)) ||
                 (window.activities && window.activities.length === 0);
     } catch (err) {
-        debug("error checking activity for window:", err);
+        reportError("error checking activity for window:", err);
         return false;
     }
 }
@@ -185,7 +190,7 @@ function getFilterConditions(window) {
         return window && !window.minimized && 
                 isAppOnCurrentDesktop(window) && isAppOnCurrentActivity(window);
     } catch (err) {
-        debug("error in filter conditions:", err);
+        reportError("error in filter conditions:", err);
         return false;
     }
 }
@@ -257,7 +262,7 @@ function onWindowActivated(active) {
                     appWindows.sort((a, b) => a.stackingOrder - b.stackingOrder);
                     debug("raising", appWindows.length, "windows in stacking order");
                 } catch (err) {
-                    debug("error sorting by stacking order:", err, "- raising in default order");
+                    reportError("error sorting by stacking order:", err, "- raising in default order");
                 }
             } else {
                 debug("stackingOrder not available on all windows - raising in default order");
@@ -281,13 +286,13 @@ function onWindowActivated(active) {
                         }
                         setActiveWindow(window);
                     } catch (err) {
-                        debug("error raising window", window.caption, ":", err);
+                        reportError("error raising window", window.caption, ":", err);
                     }
                 }
             }
         }
     } catch (err) {
-        debug("error in onWindowActivated:", err);
+        reportError("error in onWindowActivated:", err);
     }
 }
 
@@ -297,7 +302,7 @@ connectWindowActivated(onWindowActivated);
 try {
     initializePrevActiveApp();
 } catch (err) {
-    debug("error during initialization:", err);
+    reportError("error during initialization:", err);
     // Set safe default
     prevActiveApp = "__KWIN_SCRIPT_INITIALIZING__";
 }
