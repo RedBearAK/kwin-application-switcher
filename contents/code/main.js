@@ -263,6 +263,13 @@ function onWindowActivated(active) {
                 debug("stackingOrder not available on all windows - raising in default order");
             }
             
+            // The last raise decides focus: raise the activated window last
+            let activeIndex = appWindows.indexOf(active);
+            if (activeIndex !== -1) {
+                appWindows.splice(activeIndex, 1);
+                appWindows.push(active);
+            }
+
             // auto-raise other windows of same application
             for (let window of appWindows) {
                 if (window) {
