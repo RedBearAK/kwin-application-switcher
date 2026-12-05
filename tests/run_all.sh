@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Runs every test for this repo: a syntax check of main.js, the Node harness
-# for main.js and the sandboxed installer test. Works from any folder.
+# for main.js and the sandboxed installer and uninstaller tests. Works from any folder.
 #
 # Usage: ./tests/run_all.sh
 
@@ -19,6 +19,9 @@ node "${tests_path}/main_js_harness.js" "${main_js}" || failed+=("main_js_harnes
 
 echo "== Running: installer test"
 bash "${tests_path}/install_sh_test.sh" "${repo_path}" || failed+=("install_sh_test.sh")
+
+echo "== Running: uninstaller test"
+bash "${tests_path}/uninstall_sh_test.sh" "${repo_path}" || failed+=("uninstall_sh_test.sh")
 
 if [ "${#failed[@]}" -gt 0 ]; then
     echo "== FAILED: ${failed[*]}"
