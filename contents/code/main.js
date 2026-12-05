@@ -60,14 +60,14 @@ if (isKDE6) {
     connectWindowActivated      = (handler) => workspace.windowActivated.connect(handler);
     connectWindowRemoved        = (handler) => workspace.windowRemoved.connect(handler);
     setActiveWindow             = (window) => { workspace.activeWindow = window; };
-    isAppOnCurrentDesktop       = isAppOnCurrentDesktopKDE6
+    isAppOnCurrentDesktop       = isAppOnCurrentDesktopKDE6;
 } else {
     activeWindow                = () => workspace.activeClient;
     windowList                  = () => workspace.clientList();
     connectWindowActivated      = (handler) => workspace.clientActivated.connect(handler);
     connectWindowRemoved        = (handler) => workspace.clientRemoved.connect(handler);
     setActiveWindow             = (window) => { workspace.activeClient = window; };
-    isAppOnCurrentDesktop       = isAppOnCurrentDesktopKDE5
+    isAppOnCurrentDesktop       = isAppOnCurrentDesktopKDE5;
 }
 
 ///////////////////////
@@ -98,7 +98,7 @@ function getApp(current) {
 ///////////////////////
 
 // "dolphin"
-var prevActiveApp = ""
+var prevActiveApp = "";
 
 // set previously active application for the initially active window;
 // if there is none yet, use a placeholder that matches no real app
