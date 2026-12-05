@@ -1,11 +1,14 @@
 /*
-KWin Script Application Switcher - PATCHED VERSION
+KWin Script Application Switcher
 (C) 2022 Natalie Clarius <natalie_clarius@yahoo.de>
 GNU General Public License v3.0
 
-Patches by RedBearAK:
-- Fixed initialization bug that disrupts stacking order on script startup
-- Preserves relative stacking order within application groups when raising
+Fork maintained by RedBearAK:
+https://github.com/RedBearAK/kwin-application-switcher
+- One KWin script for KDE Plasma 5 and Plasma 6
+- Windows of an app keep their relative stacking order when raised
+- The activated window is raised last, so it keeps focus
+- Closed windows are dropped from the app groups
 */
 
 ///////////////////////
@@ -94,7 +97,8 @@ function getApp(current) {
 // "dolphin"
 var prevActiveApp = ""
 
-// PATCHED: Initialize properly to avoid spurious app switches on startup
+// set previously active application for the initially active window;
+// if there is none yet, use a placeholder that matches no real app
 function initializePrevActiveApp() {
     try {
         const active = activeWindow();
@@ -245,7 +249,7 @@ function onWindowActivated(active) {
             debug("app switched");
             setPrevActiveApp(active);
             
-            // PATCHED: Get app windows and sort by stacking order to preserve relative positions
+            // sort the app's windows by stacking order so they keep their relative positions when raised
             let appWindows = getAppGroup(active);
             
             // Guard: ensure we have an array with windows
@@ -324,7 +328,7 @@ try {
     reportError("window-removed signal not available, closed windows will not be removed from the app groups:", err);
 }
 
-// PATCHED: Initialize after all functions are defined and abstractions are set up
+// record the application that is active when the script starts
 try {
     initializePrevActiveApp();
 } catch (err) {
