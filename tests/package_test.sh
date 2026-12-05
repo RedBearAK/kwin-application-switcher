@@ -3,7 +3,9 @@
 # Checks that the packaged KWin script (.kwinscript) in the repo root matches
 # the tree: one package, named for the version in metadata.json, byte-identical
 # to a fresh build, with only the expected files inside, and named in README.md.
-# Needs Python 3 (python3) besides bash.
+# It also builds throwaway copies in its temp folder, one a git repo with an
+# untracked file under contents/ and one without git, and checks both give the
+# committed package. Needs Python 3 (python3) and git besides bash.
 #
 # Usage: package_test.sh <repo path>
 
@@ -20,6 +22,10 @@ if ! command -v python3 &> /dev/null; then
     echo "package_test: FAIL (this test needs Python 3, and 'python3' was not found)"
     exit 1
 fi
+if ! command -v git &> /dev/null; then
+    echo "package_test: FAIL (this test needs git, and 'git' was not found)"
+    exit 1
+fi
 
 build_tool="${repo_path}/tools/build_kwinscript.py"
 rebuild_hint="rebuild it with: ./tools/build_kwinscript.py"
@@ -31,6 +37,8 @@ cleanup() {
     esac
 }
 trap cleanup EXIT
+# The build tool prints resolved paths, so the copies live under the resolved temp folder
+temp_real=$(cd "${temp_root}" && pwd -P) || exit 2
 
 failures=0
 report() {
@@ -112,6 +120,60 @@ if [ -n "${contents_problem}" ]; then
     report packageContents "${contents_problem}"
 else
     report packageContents
+fi
+
+
+# make_copy <folder>: copy the files the build tool reads into <folder>
+make_copy() {
+    local copy_path="$1"
+    mkdir -p "${copy_path}" &&
+        cp "${repo_path}/metadata.json" "${repo_path}/LICENSE" "${copy_path}/" &&
+        cp -R "${repo_path}/contents" "${repo_path}/tools" "${copy_path}/"
+}
+
+
+# untrackedLeftOut: in a git checkout, an untracked file under contents/ is named and left out
+git_copy="${temp_real}/git_copy"
+git_package="${temp_root}/git_copy.kwinscript"
+git_output="${temp_root}/git_copy.log"
+untracked_file="${git_copy}/contents/code/main.js.orig"
+if ! make_copy "${git_copy}"; then
+    report untrackedLeftOut "could not copy the repo files into '${git_copy}'"
+elif ! { git -C "${git_copy}" init -q &&
+        git -C "${git_copy}" add -- metadata.json LICENSE contents tools &&
+        git -C "${git_copy}" -c user.name=tester -c user.email=tester@example.invalid \
+            -c commit.gpgsign=false commit -q -m "Test copy"; } > /dev/null 2>&1; then
+    report untrackedLeftOut "could not make a git repo in '${git_copy}'"
+elif ! echo "editor backup" > "${untracked_file}"; then
+    report untrackedLeftOut "could not write '${untracked_file}'"
+elif ! python3 "${git_copy}/tools/build_kwinscript.py" --output "${git_package}" > "${git_output}" 2>&1; then
+    report untrackedLeftOut "the build tool failed: $(cat "${git_output}")"
+elif ! cmp -s "${git_package}" "${committed_package}"; then
+    report untrackedLeftOut "the package built from the git copy differs from '${expected_name}'"
+elif ! grep -q -F -- "Left out untracked file: '${untracked_file}'" "${git_output}"; then
+    report untrackedLeftOut "the build tool did not name '${untracked_file}' as left out"
+elif python3 -c 'import sys, zipfile; sys.exit(any(n.endswith("main.js.orig") for n in zipfile.ZipFile(sys.argv[1]).namelist()))' \
+        "${git_package}"; then
+    report untrackedLeftOut
+else
+    report untrackedLeftOut "the package holds 'main.js.orig'"
+fi
+
+
+# exportStillBuilds: a copy without git is packaged from every file under contents/
+export_copy="${temp_real}/export_copy"
+export_package="${temp_root}/export_copy.kwinscript"
+export_output="${temp_root}/export_copy.log"
+if ! make_copy "${export_copy}"; then
+    report exportStillBuilds "could not copy the repo files into '${export_copy}'"
+elif ! python3 "${export_copy}/tools/build_kwinscript.py" --output "${export_package}" > "${export_output}" 2>&1; then
+    report exportStillBuilds "the build tool failed: $(cat "${export_output}")"
+elif ! cmp -s "${export_package}" "${committed_package}"; then
+    report exportStillBuilds "the package built from the exported copy differs from '${expected_name}'"
+elif ! grep -q -F -- "Not a git checkout, packaging every file under '${export_copy}/contents'" "${export_output}"; then
+    report exportStillBuilds "the build tool did not say it packaged a copy without git"
+else
+    report exportStillBuilds
 fi
 
 

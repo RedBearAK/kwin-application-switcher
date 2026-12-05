@@ -2,9 +2,12 @@
 
 """Build the packaged KWin script (.kwinscript) from the files in this repo.
 
-The package is a zip archive holding only metadata.json, every file under
-contents/ and LICENSE. It is byte-for-byte reproducible: entries are stored
-uncompressed, in a fixed order, with a fixed timestamp and fixed permissions.
+The package is a zip archive holding only metadata.json, the files under
+contents/ and LICENSE. In a git checkout the files under contents/ are the
+tracked ones (as they are in the working tree), and any untracked file there is
+named and left out; in a copy without git every file under contents/ is taken.
+It is byte-for-byte reproducible: entries are stored uncompressed, in a fixed
+order, with a fixed timestamp and fixed permissions.
 
 Usage:
     ./tools/build_kwinscript.py                  write application-switcher_v<Version>.kwinscript
@@ -15,6 +18,8 @@ Usage:
 import argparse
 import io
 import json
+import shutil
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -46,6 +51,26 @@ def read_version(repo_root):
     return version.strip()
 
 
+def git_tracked_contents(repo_root):
+    """Return the tracked files under contents/ as archive names, or None outside a git checkout."""
+    if shutil.which("git") is None:
+        return None
+    toplevel = subprocess.run(["git", "-C", str(repo_root), "rev-parse", "--show-toplevel"],
+                              capture_output=True, text=True)
+    if toplevel.returncode != 0 or Path(toplevel.stdout.strip()).resolve() != repo_root.resolve():
+        return None
+    listing = subprocess.run(["git", "-C", str(repo_root), "ls-files", "-z", "--", "contents"],
+                             capture_output=True)
+    if listing.returncode != 0:
+        fail(f"Cannot list the tracked files under '{repo_root / 'contents'}': "
+             f"{listing.stderr.decode(errors='replace').strip()}")
+    tracked = [name for name in listing.stdout.decode("utf-8").split("\0") if name]
+    for name in tracked:
+        if not (repo_root / name).is_file():
+            fail(f"A tracked file is missing from the working tree: '{repo_root / name}'")
+    return tracked
+
+
 def package_entries(repo_root):
     """Return the archive names in their fixed order: metadata.json, contents/, LICENSE."""
     main_script = repo_root / "contents" / "code" / "main.js"
@@ -54,11 +79,22 @@ def package_entries(repo_root):
     license_path = repo_root / "LICENSE"
     if not license_path.is_file():
         fail(f"The license file is missing: '{license_path}'")
-    contents_files = sorted(
+    contents_path = repo_root / "contents"
+    files_on_disk = sorted(
         path.relative_to(repo_root).as_posix()
-        for path in (repo_root / "contents").rglob("*")
+        for path in contents_path.rglob("*")
         if path.is_file()
     )
+    tracked = git_tracked_contents(repo_root)
+    if tracked is None:
+        print(f"Not a git checkout, packaging every file under '{contents_path}'")
+        contents_files = files_on_disk
+    else:
+        contents_files = sorted(tracked)
+        tracked_set = set(tracked)
+        for name in files_on_disk:
+            if name not in tracked_set:
+                print(f"Left out untracked file: '{repo_root / name}'")
     return ["metadata.json"] + contents_files + ["LICENSE"]
 
 
