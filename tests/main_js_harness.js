@@ -91,9 +91,9 @@ function guarded(name, body) {
     catch (err) { console.log(name + ": FAIL exception escaped: " + err); results.push(false); }
 }
 
-// Scenario 1: keep-above sibling, activated window in the middle of the stack.
-function keepAboveSibling(shape, reEmit) {
-    const name = "keepAboveSibling " + shape + (reEmit ? " re-emit" : " no-re-emit");
+// Scenario 1: a sibling stacked above the activated window, which sits in the middle of the stack.
+function activatedNotTopmost(shape, reEmit) {
+    const name = "activatedNotTopmost " + shape + (reEmit ? " re-emit" : " no-re-emit");
     guarded(name, () => {
         const olderWindow = makeWindow("olderWindow", "firefox", 1, shape);
         const mainWindow = makeWindow("mainWindow", "firefox", 2, shape);
@@ -105,9 +105,9 @@ function keepAboveSibling(shape, reEmit) {
         check(name, ["olderWindow", "pinnedWindow", "mainWindow"], env.record.assignments);
     });
 }
-keepAboveSibling("kde6", true);
-keepAboveSibling("kde5", true);
-keepAboveSibling("kde6", false);
+activatedNotTopmost("kde6", true);
+activatedNotTopmost("kde5", true);
+activatedNotTopmost("kde6", false);
 
 // Scenario 2: activated window already topmost of its app.
 guarded("alreadyTopmost", () => {
