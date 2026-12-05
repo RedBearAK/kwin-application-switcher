@@ -62,6 +62,14 @@ If you are intending to have one mode for switching applications and one mode fo
 - The KWin scripting API provides no possibility to distinguish how a window was activated (via alt-tabbing, clicking on the task bar, clicking on the window, or being requested from another process), so the plugin can not be applied selectively to only some activation types.
 - The KWin scripting API provides no possibility to manipulate the recently used and stacking order without actually activating the window, so focus will briefly shift as windows are being brought to the front; however this happens so fast it shouldn’t be noticeable.
 
+## Tests
+
+The tests need only Node.js and bash. They run without KWin, against mock workspace objects and stub commands, so nothing is installed and the desktop session is not touched. To run them all:
+
+```bash
+./tests/run_all.sh
+```
+
 ## Small Print
 
 © 2022-2023 Natalie Clarius \<natalie_clarius@yahoo.de\> [nclarius.github.io](https://nclarius.github.io)

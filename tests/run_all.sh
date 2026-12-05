@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+
+# Runs every test for this repo: a syntax check of main.js, the Node harness
+# for main.js and the sandboxed installer test. Works from any folder.
+#
+# Usage: ./tests/run_all.sh
+
+tests_path=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+repo_path=$(dirname "${tests_path}")
+main_js="${repo_path}/contents/code/main.js"
+
+failed=()
+
+echo "== Running: node --check '${main_js}'"
+node --check "${main_js}" || failed+=("node --check")
+
+echo "== Running: Node harness for main.js"
+node "${tests_path}/main_js_harness.js" "${main_js}" || failed+=("main_js_harness.js")
+
+echo "== Running: installer test"
+bash "${tests_path}/install_sh_test.sh" "${repo_path}" || failed+=("install_sh_test.sh")
+
+if [ "${#failed[@]}" -gt 0 ]; then
+    echo "== FAILED: ${failed[*]}"
+    exit 1
+fi
+echo "== All tests passed"
+exit 0
+
+# End of File #
