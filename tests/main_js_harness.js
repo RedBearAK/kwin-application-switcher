@@ -97,12 +97,12 @@ function activatedNotTopmost(shape, reEmit) {
     guarded(name, () => {
         const olderWindow = makeWindow("olderWindow", "firefox", 1, shape);
         const mainWindow = makeWindow("mainWindow", "firefox", 2, shape);
-        const pinnedWindow = makeWindow("pinnedWindow", "firefox", 5, shape);
+        const upperWindow = makeWindow("upperWindow", "firefox", 5, shape);
         const otherAppWindow = makeWindow("otherAppWindow", "konsole", 4, shape);
-        const env = loadScript({ shape, reEmit, windows: [olderWindow, mainWindow, pinnedWindow, otherAppWindow],
+        const env = loadScript({ shape, reEmit, windows: [olderWindow, mainWindow, upperWindow, otherAppWindow],
             initialActive: otherAppWindow });
         env.activate(mainWindow);
-        check(name, ["olderWindow", "pinnedWindow", "mainWindow"], env.record.assignments);
+        check(name, ["olderWindow", "upperWindow", "mainWindow"], env.record.assignments);
     });
 }
 activatedNotTopmost("kde6", true);
@@ -125,12 +125,12 @@ guarded("alreadyTopmost", () => {
 guarded("noStackingOrder", () => {
     const mainWindow = makeWindow("mainWindow", "firefox", undefined, "kde6");
     const olderWindow = makeWindow("olderWindow", "firefox", undefined, "kde6");
-    const pinnedWindow = makeWindow("pinnedWindow", "firefox", undefined, "kde6");
+    const upperWindow = makeWindow("upperWindow", "firefox", undefined, "kde6");
     const otherAppWindow = makeWindow("otherAppWindow", "konsole", undefined, "kde6");
-    const env = loadScript({ shape: "kde6", windows: [mainWindow, olderWindow, pinnedWindow, otherAppWindow],
+    const env = loadScript({ shape: "kde6", windows: [mainWindow, olderWindow, upperWindow, otherAppWindow],
         initialActive: otherAppWindow });
     env.activate(mainWindow);
-    check("noStackingOrder", ["olderWindow", "pinnedWindow", "mainWindow"], env.record.assignments);
+    check("noStackingOrder", ["olderWindow", "upperWindow", "mainWindow"], env.record.assignments);
 });
 
 // Scenario 4: same app activated again, no app switch.
@@ -169,13 +169,13 @@ for (const shape of ["kde6", "kde5"]) {
 guarded("errorVisible", () => {
     const olderWindow = makeWindow("olderWindow", "firefox", 1, "kde6");
     const mainWindow = makeWindow("mainWindow", "firefox", 2, "kde6");
-    const pinnedWindow = makeWindow("pinnedWindow", "firefox", 5, "kde6");
+    const upperWindow = makeWindow("upperWindow", "firefox", 5, "kde6");
     const otherAppWindow = makeWindow("otherAppWindow", "konsole", 4, "kde6");
     const env = loadScript({ shape: "kde6", debugMode: false, throwOn: olderWindow,
-        windows: [olderWindow, mainWindow, pinnedWindow, otherAppWindow], initialActive: otherAppWindow });
+        windows: [olderWindow, mainWindow, upperWindow, otherAppWindow], initialActive: otherAppWindow });
     env.activate(mainWindow);
     const prefixed = env.record.errors.filter(text => text.startsWith("applicationswitcher:"));
-    check("errorVisible", ["olderWindow", "pinnedWindow", "mainWindow"], env.record.assignments,
+    check("errorVisible", ["olderWindow", "upperWindow", "mainWindow"], env.record.assignments,
         { ok: prefixed.length >= 1, why: "console.error calls with prefix: " + prefixed.length });
 });
 
