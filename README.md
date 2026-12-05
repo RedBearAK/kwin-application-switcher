@@ -22,7 +22,7 @@ Seen in the screencast: Switching from Konsole back to Dolphin also brings the o
 
 ### Installation via graphical interface
 
-Note: the KDE store entry installs the original project, not this fork. To install this fork, use the command line steps further down.
+Note: the KDE store entry installs the original project, not this fork. To install this fork from the graphical interface, download `application-switcher_v1.8.kwinscript` from this repository and use *System Settings* > *Window Management* > *KWin Scripts* > *Install from File…*, or use the command line steps further down.
 
 **Please make sure to select the most recent version (v1.7)** in the installation process.
 
@@ -64,11 +64,13 @@ If you are intending to have one mode for switching applications and one mode fo
 
 ## Tests
 
-The tests need only Node.js and bash. They run without KWin, against mock workspace objects and stub commands, so nothing is installed and the desktop session is not touched. To run them all:
+The tests need only Node.js, bash and Python 3. They run without KWin, against mock workspace objects and stub commands, so nothing is installed and the desktop session is not touched. To run them all:
 
 ```bash
 ./tests/run_all.sh
 ```
+
+After a change to the KWin script, rebuild the packaged file with `./tools/build_kwinscript.py`; the tests fail while it is out of date.
 
 ## Small Print
 
