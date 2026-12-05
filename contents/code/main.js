@@ -43,6 +43,7 @@ function isAppOnCurrentDesktopKDE5(window) {
 let activeWindow;
 let windowList;
 let connectWindowActivated;
+let connectWindowRemoved;
 let setActiveWindow;
 let isAppOnCurrentDesktop;
 
@@ -51,12 +52,14 @@ if (isKDE6) {
     activeWindow                = () => workspace.activeWindow;
     windowList                  = () => workspace.windowList();
     connectWindowActivated      = (handler) => workspace.windowActivated.connect(handler);
+    connectWindowRemoved        = (handler) => workspace.windowRemoved.connect(handler);
     setActiveWindow             = (window) => { workspace.activeWindow = window; };
     isAppOnCurrentDesktop       = isAppOnCurrentDesktopKDE6
 } else {
     activeWindow                = () => workspace.activeClient;
     windowList                  = () => workspace.clientList();
     connectWindowActivated      = (handler) => workspace.clientActivated.connect(handler);
+    connectWindowRemoved        = (handler) => workspace.clientRemoved.connect(handler);
     setActiveWindow             = (window) => { workspace.activeClient = window; };
     isAppOnCurrentDesktop       = isAppOnCurrentDesktopKDE5
 }
@@ -296,7 +299,30 @@ function onWindowActivated(active) {
     }
 }
 
+// when a window is closed, drop it from every app group
+function onWindowRemoved(removed) {
+    try {
+        if (!removed) return;
+        debug("removed", removed.caption);
+        for (let app of Object.keys(appGroups)) {
+            if (!Array.isArray(appGroups[app])) continue;
+            appGroups[app] = appGroups[app].filter(window => window != removed);
+            if (appGroups[app].length === 0) {
+                delete appGroups[app];
+            }
+        }
+    } catch (err) {
+        reportError("error in onWindowRemoved:", err);
+    }
+}
+
 connectWindowActivated(onWindowActivated);
+
+try {
+    connectWindowRemoved(onWindowRemoved);
+} catch (err) {
+    reportError("window-removed signal not available, closed windows will not be removed from the app groups:", err);
+}
 
 // PATCHED: Initialize after all functions are defined and abstractions are set up
 try {
