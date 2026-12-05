@@ -22,14 +22,11 @@ Seen in the screencast: Switching from Konsole back to Dolphin also brings the o
 
 ### Installation via graphical interface
 
-Note: the KDE store entry installs the original project, not this fork. To install this fork from the graphical interface, download `application-switcher_v1.8.kwinscript` from this repository and use *System Settings* > *Window Management* > *KWin Scripts* > *Install from File…*, or use the command line steps further down.
+Note: the KDE store entry (*Get New Scripts …*) installs the original project, not this fork.
 
-**Please make sure to select the most recent version (v1.7)** in the installation process.
-
-A [bug](https://bugs.kde.org/show_bug.cgi?id=453521) in Discover causes a wrong version to be installed, so using the installation module in System Settings instead is recommended.
-
-1. Install the script via *System Settings* > *Window Management* > *KWin Scripts* > *Get New Scripts …* > search for *Application Switcher* > *Install*.
-2. Enable the script by activating its checkbox, and apply the settings.
+1. Download `application-switcher_v1.8.kwinscript` from this repository.
+2. Install it via *System Settings* > *Window Management* > *KWin Scripts* > *Install from File…*.
+3. Enable the script by activating its checkbox, and apply the settings.
 
 ### Installation via command line
 
