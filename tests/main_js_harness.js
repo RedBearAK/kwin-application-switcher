@@ -46,16 +46,76 @@ function loadScript(options) {
     let current = options.initialActive || null;
     const windows = options.windows || [];
     const throwOn = options.throwOn || null;
+    // Time only passes in wait(). Things to come are kept in order: { due, run }
+    let clock = 0;
+    let echoesDue = 0;
+    const pending = [];
+    function later(due, run) {
+        const entry = { due, run };
+        pending.push(entry);
+        pending.sort((one, other) => one.due - other.due);
+        return entry;
+    }
+    function wait(milliseconds) {
+        const end = clock + milliseconds;
+        for (let steps = 0; pending.length > 0 && pending[0].due <= end; steps++) {
+            if (steps > 5000) throw new Error("no end of events");
+            const entry = pending.shift();
+            clock = entry.due;
+            entry.run();
+        }
+        clock = end;
+    }
+    // KWin's QTimer, as far as the script uses it: single shot only
+    class MockTimer {
+        constructor() {
+            const ends = [];
+            this.interval = 0;
+            this.entry = null;
+            this.timeout = { connect: handler => ends.push(handler) };
+            this.ends = ends;
+        }
+        get active() { return this.entry !== null; }
+        start() {
+            if (this.singleShot !== true) throw new Error("the mock timer is single shot only");
+            if (this.entry) pending.splice(pending.indexOf(this.entry), 1);
+            this.entry = later(clock + this.interval, () => { this.entry = null; this.ends.forEach(end => end()); });
+        }
+    }
     const listForm = options.listForm || (options.shape === "kde6" ? "sequence" : "array");
     const listWindows = options.listWindows || (() => listForms[listForm](windows));
 
+    // As KWin's Window::findModal(): the innermost modal dialog below a window, also through dialogs
+    // that are not modal themselves.
+    function findModal(owner) {
+        for (const child of windows.filter(other => other.transientFor === owner)) {
+            const modal = (child !== owner.transientFor && findModal(child)) || (child.modal ? child : null);
+            if (modal) return modal;
+        }
+        return null;
+    }
+    // options.grabs: a program that moves the focus to another window as soon as one of its windows gets it
+    function giveFocus(window) {
+        current = window;
+        handlers.forEach(handler => handler(window));
+        if (options.grabs && options.grabs.has(window)) later(clock + 5, () => giveFocus(options.grabs.get(window)));
+    }
+    // options.echoDelay: KWin reports each activation by the script that much later than the one before, as
+    // for X11 windows before Plasma 6.6. Otherwise it reports at once, and nothing for the active window.
+    // options.groupMembers: windows that hand the focus to options.groupDialog, which names no parent window
     function assign(window) {
         record.assignments.push(window ? window.caption : String(window));
         if (throwOn && window === throwOn) throw new Error("mock setter failure for '" + window.caption + "'");
-        // KWin gives the focus to a window's modal dialog in place of the window
-        const focused = windows.find(other => other.modal && other.transientFor === window) || window;
-        current = focused;
-        if (reEmit) handlers.forEach(handler => handler(focused));
+        clock += options.raiseTime || 0;
+        const focused = ((options.groupMembers || []).includes(window) && options.groupDialog) || findModal(window) || window;
+        if (options.echoDelay) {
+            echoesDue = Math.max(echoesDue, clock) + options.echoDelay;
+            later(echoesDue, () => { if (windows.includes(focused)) giveFocus(focused); });
+        } else if (!reEmit) {
+            current = focused;
+        } else if (focused !== current) {
+            giveFocus(focused);
+        }
     }
     const signal = { connect: handler => handlers.push(handler) };
     const workspace = { currentDesktop: shape === "kde6" ? mainDesktop : 1, currentActivity: "mainActivity" };
@@ -78,12 +138,13 @@ function loadScript(options) {
         readConfig: (key, fallback) => (key === "debugMode" ? !!options.debugMode : fallback),
         console: consoleMock,
         workspace: workspace,
+        QTimer: MockTimer,
     });
     vm.runInContext(source, context, { filename: scriptPath });
-    // Simulate KWin emitting the activation signal for a window the user chose.
+    // Simulate the user choosing a window, long after the last raise or right now.
     function activate(window) {
-        current = window;
-        handlers.forEach(handler => handler(window));
+        wait(1000);
+        giveFocus(window);
     }
     // Simulate a new window, which may open without the focus.
     function open(window) {
@@ -94,7 +155,7 @@ function loadScript(options) {
         const index = windows.indexOf(window);
         if (index !== -1) windows.splice(index, 1);
     }
-    return { record, activate, open, remove, context, handlerCount: () => handlers.length };
+    return { record, wait, activate, activateNow: giveFocus, open, remove, context, handlerCount: () => handlers.length };
 }
 
 const results = [];
@@ -510,6 +571,260 @@ for (const shape of ["kde6", "kde5"]) {
         check(name, ["olderWindow", "mainWindow"], env.record.assignments,
             { ok: raisedByDock === 0, why: "raised by the dock: " + raisedByDock });
     });
+}
+
+// The next scenarios are about the focus moving while a raise settles. The windows of three apps:
+function threeApps(shape) {
+    const all = {};
+    for (const [caption, app, position] of [["olderWindow", "firefox", 1], ["terminalWindow", "konsole", 2],
+        ["mainWindow", "firefox", 3], ["editorWindow", "kate", 4], ["secondTerminal", "konsole", 5],
+        ["upperWindow", "firefox", 6]]) all[caption] = makeWindow(caption, app, position, shape);
+    return all;
+}
+const firefoxRaise = ["olderWindow", "upperWindow", "mainWindow"];
+const konsoleRaise = ["secondTerminal", "terminalWindow"];
+
+// Scenario 24: KWin before Plasma 6.6 reports activated X11 windows late, one after the other. The reports of one
+// app's raise arrive after the switch to the next app; each app is raised once more at most, not without end,
+// also when raising takes longer than the script waits.
+for (const [shape, raiseTime] of [["kde6", 0], ["kde5", 0], ["kde6", 70], ["kde5", 55]]) {
+    const name = "lateReports " + shape + (raiseTime ? " slow" : "");
+    guarded(name, () => {
+        const all = threeApps(shape);
+        const env = loadScript({ shape, windows: Object.values(all), initialActive: all.editorWindow,
+            echoDelay: raiseTime ? 100 : 60, raiseTime });
+        env.activate(all.mainWindow);
+        env.wait(10);
+        env.activateNow(all.terminalWindow);
+        const atOnce = env.record.assignments.length;
+        env.wait(5000);
+        check(name, [...firefoxRaise, ...firefoxRaise], env.record.assignments,
+            { ok: atOnce === 3 && env.record.errors.length === 0, why: "at once " + atOnce + ", " + env.record.errors[0] });
+    });
+}
+
+// Scenario 25: the user switches on before the raise has settled. The app that has the focus in the end is raised
+// after a moment, also when it is the one the user started with, or when an app with one window came between.
+for (const shape of ["kde6", "kde5"]) {
+    for (const [label, choices, expected] of [
+        ["to another app", ["mainWindow", "terminalWindow"], [firefoxRaise, konsoleRaise]],
+        ["and back", ["mainWindow", "terminalWindow", "mainWindow"], [firefoxRaise, firefoxRaise]],
+        ["over a single window", ["mainWindow", "editorWindow", "upperWindow"], [firefoxRaise, ["olderWindow", "mainWindow", "upperWindow"]]],
+        ["within the app", ["mainWindow", "upperWindow", "olderWindow"], [firefoxRaise]],
+        ["three apps", ["terminalWindow", "mainWindow", "editorWindow"], [konsoleRaise, ["editorWindow"]]],
+    ]) {
+        const name = "quickSwitch " + label + " " + shape;
+        guarded(name, () => {
+            const all = threeApps(shape);
+            const env = loadScript({ shape, windows: Object.values(all), initialActive: makeWindow("elsewhere", "vlc", 9, shape) });
+            const counts = [];
+            for (const caption of choices) { env.activateNow(all[caption]); env.wait(70); counts.push(env.record.assignments.length); }
+            env.wait(60);
+            const early = env.record.assignments.length;
+            env.wait(40);
+            const inTime = env.record.assignments.length;
+            env.wait(3000);
+            check(name, expected.flat(), env.record.assignments, { ok: early === expected[0].length &&
+                inTime === expected.flat().length, why: "raised after 130 ms " + early + ", after 170 ms " + inTime });
+        });
+    }
+}
+
+// Scenario 26: the window chosen last is never reported, because it closed or a dialog opened over it.
+// Switching away and back at once still raises the app, and a later raise is not affected.
+for (const shape of ["kde6", "kde5"]) {
+    for (const reason of ["closed", "dialog"]) {
+        const name = "chosenNotReported " + reason + " " + shape;
+        guarded(name, () => {
+            const all = threeApps(shape);
+            const env = loadScript({ shape, windows: Object.values(all), initialActive: all.editorWindow, echoDelay: 15 });
+            env.activate(all.mainWindow);
+            if (reason === "closed") {
+                env.remove(all.mainWindow);
+            } else {
+                const newDialog = makeWindow("newDialog", "portal-dialog", 8, shape);
+                newDialog.modal = true;
+                newDialog.transientFor = all.mainWindow;
+                env.open(newDialog);
+            }
+            env.wait(80);
+            env.record.assignments.length = 0;
+            env.activateNow(all.terminalWindow);
+            env.wait(40);
+            env.activateNow(all.upperWindow);
+            env.wait(3000);
+            const back = env.record.assignments.splice(0);
+            env.activate(all.terminalWindow);
+            env.wait(3000);
+            const siblings = reason === "closed" ? ["olderWindow"] : ["olderWindow", "mainWindow", "newDialog"];
+            check(name, [...siblings, "upperWindow", ...konsoleRaise], [...back, ...env.record.assignments]);
+        });
+    }
+}
+
+// Scenario 27: two programs take the focus from each other whenever a window of theirs is raised. After five
+// raises the script stops and says so once; the next switch by the user works, also to the app left out last.
+for (const shape of ["kde6", "kde5"]) {
+    const name = "focusFight " + shape;
+    guarded(name, () => {
+        const all = threeApps(shape);
+        const grabs = new Map([[all.upperWindow, all.terminalWindow], [all.secondTerminal, all.mainWindow]]);
+        const env = loadScript({ shape, windows: Object.values(all), initialActive: all.editorWindow, grabs });
+        const raises = [];
+        for (const caption of ["mainWindow", "editorWindow", "mainWindow", "terminalWindow", "editorWindow"]) {
+            env.record.assignments.length = 0;
+            env.activate(all[caption]);
+            env.wait(5000);
+            raises.push(env.record.assignments.filter(raised => ["mainWindow", "terminalWindow", "editorWindow"].includes(raised)).length);
+        }
+        check(name, [5, 1, 5, 5, 1], raises, { ok: env.record.errors.length === 1, why: "reports " + env.record.errors.length });
+    });
+}
+
+// Scenario 28: while the focus moves on faster than the script waits, nothing more is raised; once it rests,
+// the app that has it is raised.
+for (const shape of ["kde6", "kde5"]) {
+    const name = "restlessFocus " + shape;
+    guarded(name, () => {
+        const all = threeApps(shape);
+        const env = loadScript({ shape, windows: Object.values(all), initialActive: all.editorWindow });
+        for (let round = 0; round < 12; round++) {
+            for (const caption of ["upperWindow", "terminalWindow", "editorWindow", "terminalWindow"].slice(round % 3)) {
+                env.activateNow(all[caption]);
+                env.wait(110);
+            }
+        }
+        env.activateNow(all.mainWindow);
+        const during = env.record.assignments.length;
+        env.wait(2000);
+        check(name, ["olderWindow", "mainWindow", "upperWindow", ...firefoxRaise], env.record.assignments,
+            { ok: during === 3 && env.record.errors.length === 0, why: "during " + during + ", " + env.record.errors[0] });
+    });
+}
+
+// Scenario 29: when the focus is looked at again, no window has it, or one of an ignored app or a dock. Nothing is
+// raised, and the next switch works.
+for (const shape of ["kde6", "kde5"]) {
+    for (const holder of ["nothing", "launcher", "dock"]) {
+        const name = "settledOn " + holder + " " + shape;
+        guarded(name, () => {
+            const all = threeApps(shape);
+            const holders = { nothing: null, launcher: makeWindow("launcher", "krunner", 8, shape), dock: makeWindow("dock", "kate", 9, shape) };
+            holders.dock.specialWindow = true;
+            const env = loadScript({ shape, windows: Object.values(all), initialActive: all.editorWindow });
+            env.activateNow(all.terminalWindow);
+            env.wait(50);
+            env.activateNow(holders[holder]);
+            env.wait(2000);
+            const settled = env.record.assignments.length;
+            env.activateNow(all.mainWindow);
+            check(name, [...konsoleRaise, ...firefoxRaise], env.record.assignments,
+                { ok: settled === 2 && env.record.errors.length === 0, why: "settled " + settled + ", " + env.record.errors[0] });
+        });
+    }
+}
+
+// Scenario 30: a modal dialog of another class takes the focus from raised windows and names no parent, or
+// belongs to a dialog that is not modal. It doesn't count as a switch: one raise, no report. A question on a file
+// dialog on a window counts with the window's app.
+for (const shape of ["kde6", "kde5"]) {
+    for (const echoDelay of [0, 40]) {
+        const suffix = " " + shape + (echoDelay ? " late" : "");
+        guarded("parentlessDialog" + suffix, () => {
+            const all = threeApps(shape);
+            const appDialog = makeWindow("appDialog", "portal-dialog", 8, shape);
+            appDialog.modal = true;
+            const env = loadScript({ shape, echoDelay, windows: [...Object.values(all), appDialog], initialActive: all.editorWindow,
+                groupDialog: appDialog, groupMembers: [all.olderWindow, all.upperWindow] });
+            env.activate(all.mainWindow);
+            env.wait(5000);
+            check("parentlessDialog" + suffix, firefoxRaise, env.record.assignments,
+                { ok: env.record.errors.length === 0, why: env.record.errors[0] });
+        });
+        guarded("modalChain" + suffix, () => {
+            const all = threeApps(shape);
+            const fileDialog = makeWindow("fileDialog", "portal-dialog", 8, shape);
+            const questionDialog = makeWindow("questionDialog", "portal-dialog", 9, shape);
+            fileDialog.transientFor = all.upperWindow;
+            questionDialog.transientFor = fileDialog;
+            fileDialog.modal = questionDialog.modal = true;
+            const env = loadScript({ shape, echoDelay, windows: [...Object.values(all), fileDialog, questionDialog],
+                initialActive: all.editorWindow });
+            env.activate(questionDialog);
+            env.wait(5000);
+            check("modalChain" + suffix, ["olderWindow", "mainWindow", "upperWindow", "fileDialog", "questionDialog"],
+                env.record.assignments, { ok: env.record.errors.length === 0, why: env.record.errors[0] });
+        });
+        guarded("nestedDialog" + suffix, () => {
+            const all = threeApps(shape);
+            const fileDialog = makeWindow("fileDialog", "portal-dialog", 8, shape);
+            const questionDialog = makeWindow("questionDialog", "portal-dialog", 9, shape);
+            fileDialog.transientFor = all.upperWindow;
+            questionDialog.transientFor = fileDialog;
+            questionDialog.modal = true;
+            const env = loadScript({ shape, echoDelay, windows: [...Object.values(all), fileDialog, questionDialog],
+                initialActive: all.editorWindow });
+            env.activate(all.mainWindow);
+            env.wait(5000);
+            check("nestedDialog" + suffix, firefoxRaise, env.record.assignments,
+                { ok: env.record.errors.length === 0, why: env.record.errors[0] });
+        });
+    }
+}
+
+// Scenario 31: a window is activated again even if it is the only one of its app: with focus that follows the
+// mouse, KWin itself doesn't raise it.
+for (const shape of ["kde6", "kde5"]) {
+    const name = "singleWindow " + shape;
+    guarded(name, () => {
+        const all = threeApps(shape);
+        const env = loadScript({ shape, windows: Object.values(all), initialActive: all.mainWindow });
+        env.activate(all.editorWindow);
+        env.wait(2000);
+        check(name, ["editorWindow"], env.record.assignments);
+    });
+}
+
+// Scenario 32: a new window gets the focus and changes its class before the focus is looked at again, as LibreOffice
+// does when it opens a document. It keeps the focus, and is raised with its new app from then on.
+for (const shape of ["kde6", "kde5"]) {
+    const name = "lateClass " + shape;
+    guarded(name, () => {
+        const all = threeApps(shape);
+        const env = loadScript({ shape, windows: Object.values(all), initialActive: all.terminalWindow });
+        const freshWindow = makeWindow("freshWindow", "firefox-starting", 9, shape);
+        env.open(freshWindow);
+        env.activateNow(freshWindow);
+        env.wait(70);
+        freshWindow.resourceClass = "firefox";
+        env.wait(2000);
+        const opened = env.record.assignments.splice(0);
+        env.activate(all.editorWindow);
+        env.activate(all.mainWindow);
+        check(name, ["freshWindow", "olderWindow", "mainWindow", "upperWindow", "freshWindow",
+            "editorWindow", "olderWindow", "upperWindow", "freshWindow", "mainWindow"], [...opened, ...env.record.assignments]);
+    });
+}
+
+// Scenario 33: the chosen window is not among those to raise, because it still counts as minimized or as on another
+// desktop, or because KWin's list doesn't have it yet. The raise ends with it all the same, so it keeps the focus.
+for (const shape of ["kde6", "kde5"]) {
+    for (const reason of ["minimized", "other desktop", "not listed"]) {
+        const name = "chosenWindowLast " + reason + " " + shape;
+        guarded(name, () => {
+            const all = threeApps(shape);
+            if (reason === "minimized") all.mainWindow.minimized = true;
+            else if (reason === "not listed") all.mainWindow.stackingOrder = -1;
+            else if (shape === "kde6") all.mainWindow.desktops = listForms.sequence([{ name: "elsewhere" }]);
+            else all.mainWindow.x11DesktopIds = [2];
+            const windows = Object.values(all).filter(window => reason !== "not listed" || window !== all.mainWindow);
+            const env = loadScript({ shape, windows, initialActive: all.editorWindow });
+            env.activate(all.mainWindow);
+            env.wait(2000);
+            check(name, firefoxRaise, env.record.assignments,
+                { ok: env.record.errors.length === 0, why: env.record.errors[0] });
+        });
+    }
 }
 
 const failed = results.filter(pass => !pass).length;

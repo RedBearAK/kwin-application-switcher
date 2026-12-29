@@ -120,6 +120,9 @@ function getApp(current) {
 // "dolphin"
 var prevActiveApp = "";
 
+// placeholder that matches no real app, so the next activation counts as a switch
+const noActiveApp = "__KWIN_SCRIPT_INITIALIZING__";
+
 // set previously active application for the initially active window;
 // if there is none yet, use a placeholder that matches no real app
 function initializePrevActiveApp() {
@@ -138,7 +141,7 @@ function initializePrevActiveApp() {
     }
     
     // Fallback: use sentinel value that won't match any real app
-    prevActiveApp = "__KWIN_SCRIPT_INITIALIZING__";
+    prevActiveApp = noActiveApp;
     debug("no active window on startup, using sentinel");
 }
 
@@ -216,47 +219,94 @@ function getSiblings(current) {
 // main
 ///////////////////////
 
-// when a window is activated, auto-raise the other windows of the same application
+// Raising an app activates its windows, and KWin reports each of those like a switch by the user, on X11
+// before Plasma 6.6 with a delay. So after a raise the script waits until the focus has been still for a
+// moment, and only then looks at it again.
+const settleTime = 150; // milliseconds
+const maxRaisesInARow = 5; // two programs that keep taking the focus from each other would go on without end
+const settling = new QTimer();
+settling.singleShot = true;
+settling.interval = settleTime;
+settling.timeout.connect(onFocusSettled);
+var raisesInARow = 0;
+
+function isIgnored(window) {
+    return window.specialWindow || ignoredApps.includes(getApp(window));
+}
+
+// when a window is activated, follow the focus, unless a raise is settling
 function onWindowActivated(active) {
     try {
         if (!active) return;
         debug("---------");
         debug("activated", quoted(active.caption));
-        debug("app", quoted(getApp(active)));
-        // abort if application is ignored
-        if (active.specialWindow || ignoredApps.includes(getApp(active))) {
+        if (isIgnored(active)) {
             debug("ignored");
             return;
         }
-        // if application was switched
-        debug("previous app", quoted(getPrevActiveApp()));
-        if (getApp(active) === getPrevActiveApp()) return;
-        debug("app switched");
-        setPrevActiveApp(active);
-        if (!getApp(active)) return;
-
-        // sort the app's other windows by stacking order so they keep their relative positions when raised
-        const appWindows = getSiblings(active);
-        if (appWindows.every(window => typeof window.stackingOrder === 'number')) {
-            appWindows.sort((a, b) => a.stackingOrder - b.stackingOrder);
-        } else {
-            reportOnce("stackingOrder not available on all windows - raising in default order");
+        if (!settling.active) {
+            raisesInARow = 0;
+            followFocus(active);
+            return;
         }
-        // The last raise decides focus: the activated window comes last
-        appWindows.push(active);
-
-        // auto-raise other windows of same application
-        for (let window of appWindows) {
-            try {
-                debug("auto-raising", quoted(window.caption), "at stack position", window.stackingOrder);
-                setActiveWindow(window);
-            } catch (err) {
-                reportError("error raising window", quoted(window.caption), ":", err);
-            }
-        }
+        // Another app got the focus, so whichever has it in the end needs a raise, also the one raised last.
+        // A modal dialog doesn't tell: KWin may have given it the focus in place of a raised window.
+        if (!active.modal && getApp(active) !== getPrevActiveApp()) prevActiveApp = noActiveApp;
+        settling.start();
     } catch (err) {
         reportError("error in onWindowActivated:", err);
     }
+}
+
+// when the focus has been still for a moment after a raise, see whether it is on another app by now
+function onFocusSettled() {
+    try {
+        const active = activeWindow();
+        if (active && !isIgnored(active)) followFocus(active);
+    } catch (err) {
+        reportError("error after a raise:", err);
+    }
+}
+
+// if the window belongs to another application than the last one, auto-raise the application's other windows
+function followFocus(active) {
+    debug("app", quoted(getApp(active)));
+    debug("previous app", quoted(getPrevActiveApp()));
+    if (getApp(active) === getPrevActiveApp()) return;
+    debug("app switched");
+    setPrevActiveApp(active);
+
+    if (!getApp(active)) return;
+
+    // sort the app's other windows by stacking order so they keep their relative positions when raised
+    const appWindows = getSiblings(active);
+    if (appWindows.every(window => typeof window.stackingOrder === 'number')) {
+        appWindows.sort((a, b) => a.stackingOrder - b.stackingOrder);
+    } else {
+        reportOnce("stackingOrder not available on all windows - raising in default order");
+    }
+    // The last raise decides focus: the activated window comes last
+    appWindows.push(active);
+
+    raisesInARow++;
+    if (raisesInARow > maxRaisesInARow) {
+        reportOnce("the focus keeps moving between apps, their windows are not raised until the next switch");
+        prevActiveApp = noActiveApp;
+        return;
+    }
+
+    settling.start();
+    // auto-raise other windows of same application, by activating them: closing the active window
+    // then moves the focus to the next one of the app. workspace.raiseWindow() does not do that.
+    for (let window of appWindows) {
+        try {
+            debug("auto-raising", quoted(window.caption), "at stack position", window.stackingOrder);
+            setActiveWindow(window);
+        } catch (err) {
+            reportError("error raising window", quoted(window.caption), ":", err);
+        }
+    }
+    settling.start(); // the moment counts from the end of the raise
 }
 
 connectWindowActivated(onWindowActivated);
@@ -267,7 +317,7 @@ try {
 } catch (err) {
     reportError("error during initialization:", err);
     // Set safe default
-    prevActiveApp = "__KWIN_SCRIPT_INITIALIZING__";
+    prevActiveApp = noActiveApp;
 }
 
 debug("script initialization complete");
