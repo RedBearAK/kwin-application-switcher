@@ -8,12 +8,33 @@ const scriptPath = process.argv[2];
 if (!scriptPath) { console.error("usage: node main_js_harness.js <path to main.js>"); process.exit(2); }
 const source = fs.readFileSync(scriptPath, "utf8");
 
+// Property types as KWin gives them to JavaScript, read in KWin 5.24, 5.27, 6.0, 6.6 and 6.8:
+// Plasma 6 has a list of desktop objects, Plasma 5 an Array of desktop numbers; the activities are a
+// list that is not an Array on both.
+const mainDesktop = { name: "Desktop 1" };
+const otherDesktop = { name: "Desktop 2" };
 function makeWindow(name, resourceClass, stackingOrder, shape) {
     const window = { caption: name, resourceClass: resourceClass, minimized: false };
     if (stackingOrder !== undefined) window.stackingOrder = stackingOrder;
-    if (shape === "kde6") { window.desktops = [1]; window.activities = []; }
-    else { window.x11DesktopIds = [1]; window.activities = []; }
+    if (shape === "kde6") window.desktops = listForms.sequence([mainDesktop]);
+    else window.x11DesktopIds = [1];
+    window.activities = listForms.sequence([]);
     return window;
+}
+
+// The forms in which KWin's window list reaches JavaScript. Qt decides this, not the Plasma version:
+// - array: a real Array, up to Qt 6.6 (Plasma 5, and Plasma 6.0 and 6.1 on Qt 6.6)
+// - sequence: Qt 6.7 and later; it has the methods of an Array, but Array.isArray() is false
+// - lengthAndIndexes: the least the script needs; no KWin is known to return this
+const listForms = {
+    array: windows => windows.slice(),
+    sequence: windows => fillList(Object.create(Array.prototype), windows),
+    lengthAndIndexes: windows => fillList({}, windows),
+};
+function fillList(list, windows) {
+    windows.forEach((window, index) => { list[index] = window; });
+    Object.defineProperty(list, "length", { value: windows.length });
+    return list;
 }
 
 // Build a fresh environment and load the script into its own vm context.
@@ -25,28 +46,27 @@ function loadScript(options) {
     let current = options.initialActive || null;
     const windows = options.windows || [];
     const throwOn = options.throwOn || null;
+    const listForm = options.listForm || (options.shape === "kde6" ? "sequence" : "array");
+    const listWindows = options.listWindows || (() => listForms[listForm](windows));
 
     function assign(window) {
         record.assignments.push(window ? window.caption : String(window));
         if (throwOn && window === throwOn) throw new Error("mock setter failure for '" + window.caption + "'");
-        current = window;
-        if (reEmit) handlers.forEach(handler => handler(window));
+        // KWin gives the focus to a window's modal dialog in place of the window
+        const focused = windows.find(other => other.modal && other.transientFor === window) || window;
+        current = focused;
+        if (reEmit) handlers.forEach(handler => handler(focused));
     }
     const signal = { connect: handler => handlers.push(handler) };
-    const removedHandlers = [];
-    const removedSignal = { connect: handler => removedHandlers.push(handler) };
-    const withRemoved = options.noRemovedSignal !== true;
-    const workspace = { currentDesktop: 1, currentActivity: "mainActivity" };
+    const workspace = { currentDesktop: shape === "kde6" ? mainDesktop : 1, currentActivity: "mainActivity" };
     if (shape === "kde6") {
-        workspace.windowList = () => windows;
+        workspace.windowList = listWindows;
         Object.defineProperty(workspace, "activeWindow", { get: () => current, set: assign });
         workspace.windowActivated = signal;
-        if (withRemoved) workspace.windowRemoved = removedSignal;
     } else {
-        workspace.clientList = () => windows;
+        workspace.clientList = listWindows;
         Object.defineProperty(workspace, "activeClient", { get: () => current, set: assign });
         workspace.clientActivated = signal;
-        if (withRemoved) workspace.clientRemoved = removedSignal;
     }
     const consoleMock = {
         debug: (...args) => record.debugs.push(args.join(" ")),
@@ -65,13 +85,16 @@ function loadScript(options) {
         current = window;
         handlers.forEach(handler => handler(window));
     }
-    // Simulate KWin emitting the removal signal for a window that was closed.
+    // Simulate a new window, which may open without the focus.
+    function open(window) {
+        windows.push(window);
+    }
+    // Simulate a window being closed.
     function remove(window) {
         const index = windows.indexOf(window);
         if (index !== -1) windows.splice(index, 1);
-        removedHandlers.forEach(handler => handler(window));
     }
-    return { record, activate, remove, context, handlerCount: () => handlers.length };
+    return { record, activate, open, remove, context, handlerCount: () => handlers.length };
 }
 
 const results = [];
@@ -203,30 +226,13 @@ guarded("closedLastWindow", () => {
     const otherAppWindow = makeWindow("otherAppWindow", "konsole", 2, "kde6");
     const env = loadScript({ shape: "kde6", windows: [onlyWindow, otherAppWindow], initialActive: otherAppWindow });
     env.remove(onlyWindow);
-    const keyGone = !Object.prototype.hasOwnProperty.call(env.context.appGroups, "firefox");
     const newWindow = makeWindow("newWindow", "firefox", 3, "kde6");
+    env.open(newWindow);
     env.activate(newWindow);
-    check("closedLastWindow", ["newWindow"], env.record.assignments,
-        { ok: keyGone, why: "appGroups still has key 'firefox'" });
+    check("closedLastWindow", ["newWindow"], env.record.assignments);
 });
 
-// Scenario 10: the workspace has no removal signal; the script still loads and works.
-for (const shape of ["kde6", "kde5"]) {
-    const name = "missingRemovedSignal " + shape;
-    guarded(name, () => {
-        const olderWindow = makeWindow("olderWindow", "firefox", 1, shape);
-        const mainWindow = makeWindow("mainWindow", "firefox", 2, shape);
-        const otherAppWindow = makeWindow("otherAppWindow", "konsole", 4, shape);
-        const env = loadScript({ shape, noRemovedSignal: true, windows: [olderWindow, mainWindow, otherAppWindow],
-            initialActive: otherAppWindow });
-        env.activate(mainWindow);
-        const prefixed = env.record.errors.filter(text => text.startsWith("applicationswitcher:"));
-        check(name, ["olderWindow", "mainWindow"], env.record.assignments,
-            { ok: prefixed.length === 1, why: "console.error calls with prefix: " + prefixed.length });
-    });
-}
-
-// Scenario 11: the desktop checks return a falsy value for a null window.
+// Scenario 10: the desktop checks return a falsy value for a null window.
 guarded("nullWindowDesktopCheck", () => {
     const env = loadScript({ shape: "kde6", windows: [] });
     const outcomes = [];
@@ -238,7 +244,7 @@ guarded("nullWindowDesktopCheck", () => {
         ["isAppOnCurrentDesktopKDE6=falsy", "isAppOnCurrentDesktopKDE5=falsy"], outcomes);
 });
 
-// Scenario 12: captions and app names in log messages are wrapped in single quotes.
+// Scenario 11: captions and app names in log messages are wrapped in single quotes.
 guarded("quotedNames", () => {
     const brokenWindow = makeWindow("Broken Window", "someapp", 1, "kde6");
     const someWindow = makeWindow("Some Window", "someapp", 2, "kde6");
@@ -253,6 +259,151 @@ guarded("quotedNames", () => {
     ];
     check("quotedNames", ["caption in debug=true", "app in debug=true", "caption in error=true"], outcomes);
 });
+
+// Scenario 12: windows that are open when the script loads are grouped, whatever form KWin's list has,
+// and loading alone raises nothing.
+for (const shape of ["kde6", "kde5"]) {
+    for (const listForm of Object.keys(listForms)) {
+        const name = "openBeforeLoad " + shape + " " + listForm;
+        guarded(name, () => {
+            const topWindow = makeWindow("topWindow", "firefox", 7, shape);
+            const lowestWindow = makeWindow("lowestWindow", "firefox", 1, shape);
+            const mainWindow = makeWindow("mainWindow", "firefox", 5, shape);
+            const lowerWindow = makeWindow("lowerWindow", "Firefox", 2, shape);
+            const otherAppWindow = makeWindow("otherAppWindow", "konsole", 8, shape);
+            const lonelyWindow = makeWindow("lonelyWindow", "dolphin", 4, shape);
+            const env = loadScript({ shape, listForm, initialActive: otherAppWindow,
+                windows: [topWindow, lowestWindow, otherAppWindow, mainWindow, lonelyWindow, lowerWindow] });
+            const raisedAtLoad = env.record.assignments.length;
+            const problems = env.record.errors.length;
+            env.activate(mainWindow);
+            check(name, ["lowestWindow", "lowerWindow", "topWindow", "mainWindow"], env.record.assignments,
+                { ok: raisedAtLoad === 0 && problems === 0,
+                  why: "raised at load: " + raisedAtLoad + ", errors: " + env.record.errors.join(" / ") });
+        });
+    }
+}
+
+// Scenario 13: a window list the script cannot read is reported once with debugMode off, and the chosen window is
+// activated alone.
+for (const shape of ["kde6", "kde5"]) {
+    const unusableLists = { missing: undefined, nothing: null, opaque: { objectName: "variant" } };
+    for (const kind of Object.keys(unusableLists)) {
+        const name = "unusableWindowList " + shape + " " + kind;
+        guarded(name, () => {
+            const mainWindow = makeWindow("mainWindow", "firefox", 3, shape);
+            const siblingWindow = makeWindow("siblingWindow", "firefox", 1, shape);
+            const otherAppWindow = makeWindow("otherAppWindow", "konsole", 2, shape);
+            const env = loadScript({ shape, debugMode: false, listWindows: () => unusableLists[kind],
+                initialActive: otherAppWindow });
+            env.activate(siblingWindow);
+            env.activate(otherAppWindow);
+            env.record.assignments.length = 0;
+            env.activate(mainWindow);
+            const reports = env.record.errors.filter(text => text.startsWith("applicationswitcher: KWin's window list can't be read"));
+            check(name, ["mainWindow"], env.record.assignments,
+                { ok: reports.length === 1 && env.record.errors.length === 1, why: "reports: " + reports.length });
+        });
+    }
+}
+
+// Scenario 14: X11 menus and tooltips, which KWin lists but does not manage, are never raised, nor is a
+// window that is closing.
+for (const shape of ["kde6", "kde5"]) {
+    const name = "unmanagedNotRaised " + shape;
+    guarded(name, () => {
+        const mainWindow = makeWindow("mainWindow", "firefox", 1, shape);
+        const menuWindow = makeWindow("menuWindow", "firefox", 6, shape);
+        const siblingWindow = makeWindow("siblingWindow", "firefox", 3, shape);
+        const otherAppWindow = makeWindow("otherAppWindow", "konsole", 4, shape);
+        const tooltipWindow = makeWindow("tooltipWindow", "firefox", 5, shape);
+        for (const window of [mainWindow, siblingWindow, otherAppWindow]) window.managed = true;
+        for (const window of [menuWindow, tooltipWindow]) window.managed = false;
+        const closingWindow = makeWindow("closingWindow", "firefox", 2, shape);
+        closingWindow.deleted = true;
+        const env = loadScript({ shape, windows: [mainWindow, menuWindow, siblingWindow, closingWindow, otherAppWindow, tooltipWindow],
+            initialActive: otherAppWindow });
+        env.activate(mainWindow);
+        check(name, ["siblingWindow", "mainWindow"], env.record.assignments);
+    });
+}
+
+// Scenario 15: a window that changed its class while open is raised with the app it belongs to now, also if it has
+// not had the focus since, and no longer with its old app.
+// Raising it with its old app made KWin freeze: each raise looked like a switch to another app.
+for (const shape of ["kde6", "kde5"]) {
+    const name = "changedClass " + shape;
+    guarded(name, () => {
+        const mainWindow = makeWindow("mainWindow", "soffice", 1, shape);
+        const changedWindow = makeWindow("changedWindow", "soffice", 5, shape);
+        const siblingWindow = makeWindow("siblingWindow", "soffice", 2, shape);
+        const otherAppWindow = makeWindow("otherAppWindow", "konsole", 4, shape);
+        const env = loadScript({ shape, windows: [mainWindow, changedWindow, siblingWindow, otherAppWindow],
+            initialActive: otherAppWindow });
+        changedWindow.resourceClass = "libreoffice-writer";
+        env.activate(mainWindow);
+        env.activate(otherAppWindow);
+        const documentWindow = makeWindow("documentWindow", "libreoffice-writer", 7, shape);
+        env.open(documentWindow);
+        env.activate(documentWindow);
+        check(name, ["siblingWindow", "mainWindow", "otherAppWindow", "changedWindow", "documentWindow"], env.record.assignments,
+            { ok: env.record.errors.length === 0, why: env.record.errors[0] });
+    });
+}
+
+// Scenario 16: only windows on the current desktop and activity, or on all of them, are raised.
+for (const shape of ["kde6", "kde5"]) {
+    const name = "desktopsAndActivities " + shape;
+    guarded(name, () => {
+        const desktopList = desktops => shape === "kde6" ? listForms.sequence(desktops)
+            : desktops.map(desktop => desktop === mainDesktop ? 1 : 2);
+        const place = (window, desktops, activities) => {
+            window[shape === "kde6" ? "desktops" : "x11DesktopIds"] = desktopList(desktops);
+            window.activities = listForms.sequence(activities);
+            return window;
+        };
+        const mainWindow = makeWindow("mainWindow", "firefox", 1, shape);
+        const everywhere = place(makeWindow("everywhere", "firefox", 2, shape), [], []);
+        const elsewhere = place(makeWindow("elsewhere", "firefox", 3, shape), [otherDesktop], []);
+        const onBoth = place(makeWindow("onBoth", "firefox", 4, shape), [otherDesktop, mainDesktop], ["mainActivity"]);
+        const otherActivity = place(makeWindow("otherActivity", "firefox", 5, shape), [mainDesktop], ["gaming"]);
+        const otherAppWindow = makeWindow("otherAppWindow", "konsole", 6, shape);
+        const env = loadScript({ shape, windows: [mainWindow, everywhere, elsewhere, onBoth, otherActivity, otherAppWindow],
+            initialActive: otherAppWindow });
+        env.activate(mainWindow);
+        check(name, ["everywhere", "onBoth", "mainWindow"], env.record.assignments,
+            { ok: env.record.errors.length === 0, why: env.record.errors[0] });
+    });
+}
+
+// The window class as KWin before Plasma 5.27 gives it: an ArrayBuffer, whose text String() gives in Qt 5.
+function classBytes(text) {
+    const bytes = Uint8Array.from(Buffer.from(text)).buffer;
+    Object.defineProperty(bytes, "toString", { value: () => text });
+    return bytes;
+}
+
+// Scenario 17: a window that opened without the focus is raised with its app, a closed one or a menu is not,
+// and opening a window raises nothing.
+for (const shape of ["kde6", "kde5"]) {
+    const name = "openedUnfocused " + shape;
+    guarded(name, () => {
+        const mainWindow = makeWindow("mainWindow", "firefox", 1, shape);
+        const otherAppWindow = makeWindow("otherAppWindow", "konsole", 6, shape);
+        const env = loadScript({ shape, windows: [mainWindow, otherAppWindow], initialActive: otherAppWindow });
+        const backgroundWindow = makeWindow("backgroundWindow", "firefox", 5, shape);
+        const closedWindow = makeWindow("closedWindow", "firefox", 4, shape);
+        const menuWindow = makeWindow("menuWindow", "firefox", 7, shape);
+        const lowerWindow = makeWindow("lowerWindow", "firefox", 2, shape);
+        menuWindow.managed = false;
+        for (const window of [backgroundWindow, closedWindow, menuWindow, lowerWindow]) env.open(window);
+        const raisedOnOpening = env.record.assignments.length;
+        env.remove(closedWindow);
+        env.activate(mainWindow);
+        check(name, ["lowerWindow", "backgroundWindow", "mainWindow"], env.record.assignments,
+            { ok: raisedOnOpening === 0, why: "raised on opening: " + raisedOnOpening });
+    });
+}
 
 const failed = results.filter(pass => !pass).length;
 console.log("summary: " + (results.length - failed) + " passed, " + failed + " failed");

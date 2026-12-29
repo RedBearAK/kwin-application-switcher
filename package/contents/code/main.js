@@ -8,7 +8,7 @@ https://github.com/RedBearAK/kwin-application-switcher
 - One KWin script for KDE Plasma 5 and Plasma 6
 - Windows of an app keep their relative stacking order when raised
 - The activated window is raised last, so it keeps focus
-- Closed windows are dropped from the app groups
+- KWin is asked for an app's windows at each switch
 */
 
 ///////////////////////
@@ -25,6 +25,14 @@ function debug(...args) {
 // print caught errors whether or not debug mode is on
 function reportError(...args) {
     console.error("applicationswitcher:", ...args);
+}
+
+// print a problem with what KWin gives the script once, not again at every window switch
+var reportedProblems = {};
+function reportOnce(problem, ...args) {
+    if (reportedProblems[problem]) return;
+    reportedProblems[problem] = true;
+    reportError(problem, ...args);
 }
 
 // wrap a caption or app name in single quotes so it stands apart in log messages
@@ -49,7 +57,6 @@ function isAppOnCurrentDesktopKDE5(window) {
 let activeWindow;
 let windowList;
 let connectWindowActivated;
-let connectWindowRemoved;
 let setActiveWindow;
 let isAppOnCurrentDesktop;
 
@@ -58,14 +65,12 @@ if (isKDE6) {
     activeWindow                = () => workspace.activeWindow;
     windowList                  = () => workspace.windowList();
     connectWindowActivated      = (handler) => workspace.windowActivated.connect(handler);
-    connectWindowRemoved        = (handler) => workspace.windowRemoved.connect(handler);
     setActiveWindow             = (window) => { workspace.activeWindow = window; };
     isAppOnCurrentDesktop       = isAppOnCurrentDesktopKDE6;
 } else {
     activeWindow                = () => workspace.activeClient;
     windowList                  = () => workspace.clientList();
     connectWindowActivated      = (handler) => workspace.clientActivated.connect(handler);
-    connectWindowRemoved        = (handler) => workspace.clientRemoved.connect(handler);
     setActiveWindow             = (window) => { workspace.activeClient = window; };
     isAppOnCurrentDesktop       = isAppOnCurrentDesktopKDE5;
 }
@@ -135,53 +140,13 @@ function getPrevActiveApp() {
 
 
 ///////////////////////
-// keep track of windows belonging to same application in order of activation
+// find the windows of an application
 ///////////////////////
 
-// {"dolphin": [oldest window, ..., most recent window], "konsole": ...}
-var appGroups = {};
-
-// compute app groups for initially present windows
-try {
-    let initialWindows = windowList();
-    if (Array.isArray(initialWindows)) {
-        initialWindows.forEach(window => updateAppGroups(window));
-        debug("initialized", Object.keys(appGroups).length, "app groups");
-    } else {
-        debug("warning: windowList() did not return an array");
-    }
-} catch (err) {
-    reportError("error initializing app groups:", err);
-}
-
-// update app groups with given window
-function updateAppGroups(current) {
-    if (!current) return;
-    
-    let app = getApp(current);
-    if (!app) {
-        debug("warning: window has no app identifier, skipping");
-        return;
-    }
-    
-    if (!appGroups[app]) {
-        appGroups[app] = [];
-    }
-    
-    // Ensure appGroups[app] is an array before filtering
-    if (!Array.isArray(appGroups[app])) {
-        debug("warning: appGroups[" + quoted(app) + "] is not an array, resetting");
-        appGroups[app] = [];
-    }
-    
-    appGroups[app] = appGroups[app].filter(window => window && window != current);
-    appGroups[app].push(current);
-    
-    if (Array.isArray(appGroups[app])) {
-        debug("updating app group", appGroups[app].map(window =>
-            window && window.caption ? quoted(window.caption) : "undefined window"
-        ));
-    }
+// X11 menus and tooltips are in the window list of Plasma 6 as well, but KWin does not manage them
+// and never activates them. KWin 6.0 crashes when a script tries to. A window that is closing can still be in the list.
+function canBeRaised(window) {
+    return !!window && window.managed !== false && !window.deleted;
 }
 
 function isAppOnCurrentActivity(window) {
@@ -205,26 +170,26 @@ function getFilterConditions(window) {
     }
 }
 
-// return other visible windows of same application as given window
-function getAppGroup(current) {
-    if (!current) return [];
-
-    let app = getApp(current);
-    if (!app || !appGroups[app]) return [];
-
-    let unfilteredAppGroup = appGroups[app];
-    
-    if (!Array.isArray(unfilteredAppGroup)) return [];
-    
-    debug("unfiltered app group", unfilteredAppGroup.map(window =>
-        window && window.caption ? quoted(window.caption) : "undefined window"));
-
-    let appGroup = unfilteredAppGroup.filter(getFilterConditions);
-
-    debug("filtered app group", appGroup.map(window =>
-        window && window.caption ? quoted(window.caption) : "undefined window"
-    ));
-    return appGroup;
+// Return the other visible windows of the same application as the given window. KWin's list is read at each
+// switch, because windows open, close and change their class (LibreOffice does when it opens a document).
+function getSiblings(current) {
+    const app = getApp(current);
+    const siblings = [];
+    try {
+        const windows = windowList();
+        if (!windows || typeof windows.length !== 'number') throw new TypeError("got " + quoted(windows));
+        // Read the list by length and index: it is a real Array up to Qt 6.6, but from Qt 6.7 on
+        // a list object for which Array.isArray() is false
+        for (let index = 0; index < windows.length; index++) {
+            const window = windows[index];
+            if (window !== current && canBeRaised(window) && getApp(window) === app && getFilterConditions(window)) {
+                siblings.push(window);
+            }
+        }
+    } catch (err) {
+        reportOnce("KWin's window list can't be read, windows are not raised with their app:", err);
+    }
+    return siblings;
 }
 
 
@@ -232,7 +197,7 @@ function getAppGroup(current) {
 // main
 ///////////////////////
 
-// when client is activated, auto-raise other windows of the same application
+// when a window is activated, auto-raise the other windows of the same application
 function onWindowActivated(active) {
     try {
         if (!active) return;
@@ -244,61 +209,30 @@ function onWindowActivated(active) {
             debug("ignored");
             return;
         }
-        updateAppGroups(active);
-
         // if application was switched
         debug("previous app", quoted(getPrevActiveApp()));
-        if (getApp(active) != getPrevActiveApp()) {
-            debug("app switched");
-            setPrevActiveApp(active);
-            
-            // sort the app's windows by stacking order so they keep their relative positions when raised
-            let appWindows = getAppGroup(active);
-            
-            // Guard: ensure we have an array with windows
-            if (!Array.isArray(appWindows) || appWindows.length === 0) {
-                debug("no app windows to raise");
-                return;
-            }
-            
-            // Guard: verify all windows have stackingOrder property before sorting
-            let hasStackingOrder = appWindows.every(window => 
-                window && typeof window.stackingOrder === 'number'
-            );
-            
-            if (hasStackingOrder) {
-                try {
-                    // Sort by current stacking order (lower numbers = lower in stack)
-                    appWindows.sort((a, b) => a.stackingOrder - b.stackingOrder);
-                    debug("raising", appWindows.length, "windows in stacking order");
-                } catch (err) {
-                    reportError("error sorting by stacking order:", err, "- raising in default order");
-                }
-            } else {
-                debug("stackingOrder not available on all windows - raising in default order");
-            }
-            
-            // The last raise decides focus: raise the activated window last
-            let activeIndex = appWindows.indexOf(active);
-            if (activeIndex !== -1) {
-                appWindows.splice(activeIndex, 1);
-                appWindows.push(active);
-            }
+        if (getApp(active) === getPrevActiveApp()) return;
+        debug("app switched");
+        setPrevActiveApp(active);
+        if (!getApp(active)) return;
 
-            // auto-raise other windows of same application
-            for (let window of appWindows) {
-                if (window) {
-                    try {
-                        if (hasStackingOrder) {
-                            debug("auto-raising", quoted(window.caption), "at stack position", window.stackingOrder);
-                        } else {
-                            debug("auto-raising", quoted(window.caption));
-                        }
-                        setActiveWindow(window);
-                    } catch (err) {
-                        reportError("error raising window", quoted(window.caption), ":", err);
-                    }
-                }
+        // sort the app's other windows by stacking order so they keep their relative positions when raised
+        const appWindows = getSiblings(active);
+        if (appWindows.every(window => typeof window.stackingOrder === 'number')) {
+            appWindows.sort((a, b) => a.stackingOrder - b.stackingOrder);
+        } else {
+            reportOnce("stackingOrder not available on all windows - raising in default order");
+        }
+        // The last raise decides focus: the activated window comes last
+        appWindows.push(active);
+
+        // auto-raise other windows of same application
+        for (let window of appWindows) {
+            try {
+                debug("auto-raising", quoted(window.caption), "at stack position", window.stackingOrder);
+                setActiveWindow(window);
+            } catch (err) {
+                reportError("error raising window", quoted(window.caption), ":", err);
             }
         }
     } catch (err) {
@@ -306,30 +240,7 @@ function onWindowActivated(active) {
     }
 }
 
-// when a window is closed, drop it from every app group
-function onWindowRemoved(removed) {
-    try {
-        if (!removed) return;
-        debug("removed", quoted(removed.caption));
-        for (let app of Object.keys(appGroups)) {
-            if (!Array.isArray(appGroups[app])) continue;
-            appGroups[app] = appGroups[app].filter(window => window != removed);
-            if (appGroups[app].length === 0) {
-                delete appGroups[app];
-            }
-        }
-    } catch (err) {
-        reportError("error in onWindowRemoved:", err);
-    }
-}
-
 connectWindowActivated(onWindowActivated);
-
-try {
-    connectWindowRemoved(onWindowRemoved);
-} catch (err) {
-    reportError("window-removed signal not available, closed windows will not be removed from the app groups:", err);
-}
 
 // record the application that is active when the script starts
 try {
