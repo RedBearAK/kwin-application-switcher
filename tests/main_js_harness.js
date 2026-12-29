@@ -351,7 +351,42 @@ for (const shape of ["kde6", "kde5"]) {
     });
 }
 
-// Scenario 16: only windows on the current desktop and activity, or on all of them, are raised.
+// Scenario 16: a modal dialog of another class counts as part of its window's app. KWin focuses the dialog
+// when its window is raised, which must not look like a switch to another app.
+for (const shape of ["kde6", "kde5"]) {
+    const name = "foreignModalDialog " + shape;
+    guarded(name, () => {
+        const mainWindow = makeWindow("mainWindow", "firefox", 1, shape);
+        const parentWindow = makeWindow("parentWindow", "firefox", 2, shape);
+        const lastWindow = makeWindow("lastWindow", "firefox", 3, shape);
+        const fileDialog = makeWindow("fileDialog", "portal-dialog", 5, shape);
+        const otherAppWindow = makeWindow("otherAppWindow", "konsole", 4, shape);
+        fileDialog.modal = true;
+        fileDialog.transientFor = parentWindow;
+        const env = loadScript({ shape, windows: [mainWindow, parentWindow, lastWindow, fileDialog, otherAppWindow],
+            initialActive: otherAppWindow });
+        env.activate(mainWindow);
+        env.activate(otherAppWindow);
+        env.activate(fileDialog);
+        check(name, ["parentWindow", "lastWindow", "fileDialog", "mainWindow", "otherAppWindow",
+            "mainWindow", "parentWindow", "lastWindow", "fileDialog"], env.record.assignments,
+            { ok: env.record.errors.length === 0, why: env.record.errors[0] });
+    });
+}
+
+// Scenario 17: dialogs that name each other as parent do not hang the script.
+guarded("circularDialogs", () => {
+    const firstDialog = makeWindow("firstDialog", "firefox", 1, "kde6");
+    const secondDialog = makeWindow("secondDialog", "firefox", 2, "kde6");
+    for (const dialog of [firstDialog, secondDialog]) dialog.modal = true;
+    firstDialog.transientFor = secondDialog;
+    secondDialog.transientFor = firstDialog;
+    const env = loadScript({ shape: "kde6", reEmit: false, windows: [firstDialog, secondDialog] });
+    env.activate(firstDialog);
+    check("circularDialogs", ["secondDialog", "firstDialog"], env.record.assignments);
+});
+
+// Scenario 18: only windows on the current desktop and activity, or on all of them, are raised.
 for (const shape of ["kde6", "kde5"]) {
     const name = "desktopsAndActivities " + shape;
     guarded(name, () => {
@@ -383,7 +418,7 @@ function classBytes(text) {
     return bytes;
 }
 
-// Scenario 17: a window that opened without the focus is raised with its app, a closed one or a menu is not,
+// Scenario 19: a window that opened without the focus is raised with its app, a closed one or a menu is not,
 // and opening a window raises nothing.
 for (const shape of ["kde6", "kde5"]) {
     const name = "openedUnfocused " + shape;

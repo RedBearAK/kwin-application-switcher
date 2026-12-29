@@ -93,6 +93,11 @@ const ignoredApps = ["plasmashell", "org.kde.plasmashell", // desktop shell
 
 // "dolphin"
 function getApp(current) {
+    // KWin gives the focus to a modal dialog in place of its window, so the dialog counts as part of the
+    // window's app even if its own class differs (a file dialog from a desktop portal)
+    for (let depth = 0; depth < 10 && current && current.modal && current.transientFor; depth++) {
+        current = current.transientFor;
+    }
     if (!current || typeof current.resourceClass !== 'string') return "";
     return String(current.resourceClass).toLowerCase();
 }
