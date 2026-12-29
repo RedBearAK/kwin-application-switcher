@@ -491,6 +491,27 @@ for (const shape of ["kde6", "kde5"]) {
     });
 }
 
+// Scenario 23: a dock and a notification of an app are not raised with it, and activating one raises nothing.
+for (const shape of ["kde6", "kde5"]) {
+    const name = "specialWindows " + shape;
+    guarded(name, () => {
+        const olderWindow = makeWindow("olderWindow", "firefox", 1, shape);
+        const mainWindow = makeWindow("mainWindow", "firefox", 3, shape);
+        const dockWindow = makeWindow("dockWindow", "firefox", 6, shape);
+        const noticeWindow = makeWindow("noticeWindow", "firefox", 7, shape);
+        const otherAppWindow = makeWindow("otherAppWindow", "konsole", 5, shape);
+        dockWindow.specialWindow = noticeWindow.specialWindow = true;
+        const env = loadScript({ shape, windows: [olderWindow, dockWindow, mainWindow, otherAppWindow],
+            initialActive: otherAppWindow });
+        env.open(noticeWindow);
+        env.activate(dockWindow);
+        const raisedByDock = env.record.assignments.length;
+        env.activate(mainWindow);
+        check(name, ["olderWindow", "mainWindow"], env.record.assignments,
+            { ok: raisedByDock === 0, why: "raised by the dock: " + raisedByDock });
+    });
+}
+
 const failed = results.filter(pass => !pass).length;
 console.log("summary: " + (results.length - failed) + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);

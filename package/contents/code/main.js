@@ -159,9 +159,10 @@ function getPrevActiveApp() {
 ///////////////////////
 
 // X11 menus and tooltips are in the window list of Plasma 6 as well, but KWin does not manage them
-// and never activates them. KWin 6.0 crashes when a script tries to. A window that is closing can still be in the list.
+// and never activates them. KWin 6.0 crashes when a script tries to. Special windows are docks, desktops,
+// notifications, splash screens and the like. A window that is closing can still be in the list.
 function canBeRaised(window) {
-    return !!window && window.managed !== false && !window.deleted;
+    return !!window && window.managed !== false && !window.specialWindow && !window.deleted;
 }
 
 function isAppOnCurrentActivity(window) {
@@ -223,7 +224,7 @@ function onWindowActivated(active) {
         debug("activated", quoted(active.caption));
         debug("app", quoted(getApp(active)));
         // abort if application is ignored
-        if (ignoredApps.includes(getApp(active))) {
+        if (active.specialWindow || ignoredApps.includes(getApp(active))) {
             debug("ignored");
             return;
         }
