@@ -24,7 +24,7 @@ Seen in the screencast: Switching from Konsole back to Dolphin also brings the o
 
 Note: the KDE store entry (*Get New Scripts …*) installs the original project, not this fork.
 
-1. Download `application-switcher_v1.8.kwinscript` from this repository.
+1. Download `application-switcher_v1.9.kwinscript` from this repository.
 2. Install it via *System Settings* > *Window Management* > *KWin Scripts* > *Install from File…*.
 3. Enable the script by activating its checkbox, and apply the settings.
 
