@@ -98,8 +98,18 @@ function getApp(current) {
     for (let depth = 0; depth < 10 && current && current.modal && current.transientFor; depth++) {
         current = current.transientFor;
     }
-    if (!current || typeof current.resourceClass !== 'string') return "";
-    return String(current.resourceClass).toLowerCase();
+    if (!current) return "";
+    let resourceClass = current.resourceClass;
+    // Before Plasma 5.27 the class arrives as bytes (an ArrayBuffer), and String() gives their text there
+    if (resourceClass && typeof resourceClass === 'object') {
+        resourceClass = String(resourceClass);
+        if (resourceClass.startsWith("[object")) resourceClass = null;
+    }
+    if (typeof resourceClass !== 'string') {
+        reportOnce("a window class can't be read, its window is not grouped");
+        return "";
+    }
+    return resourceClass.toLowerCase();
 }
 
 
@@ -160,17 +170,20 @@ function isAppOnCurrentActivity(window) {
         return (window.activities && window.activities.includes(workspace.currentActivity)) ||
                 (window.activities && window.activities.length === 0);
     } catch (err) {
-        reportError("error checking activity for window:", err);
+        reportOnce("error checking activity for window:", err);
         return false;
     }
 }
 
 function getFilterConditions(window) {
     try {
+        if (window && !(window.activities && (isKDE6 ? window.desktops : window.x11DesktopIds))) {
+            reportOnce("a window has no list of desktops or activities, it is not raised with its app");
+        }
         return window && !window.minimized && 
                 isAppOnCurrentDesktop(window) && isAppOnCurrentActivity(window);
     } catch (err) {
-        reportError("error in filter conditions:", err);
+        reportOnce("error in filter conditions:", err);
         return false;
     }
 }

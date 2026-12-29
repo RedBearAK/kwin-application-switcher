@@ -418,7 +418,58 @@ function classBytes(text) {
     return bytes;
 }
 
-// Scenario 19: a window that opened without the focus is raised with its app, a closed one or a menu is not,
+// Scenario 19: a window class that arrives as bytes is read like a string.
+guarded("classAsBytes", () => {
+    const mainWindow = makeWindow("mainWindow", classBytes("org.kde.Dolphin"), 1, "kde5");
+    const upperWindow = makeWindow("upperWindow", classBytes("org.kde.Dolphin"), 3, "kde5");
+    const editorWindow = makeWindow("editorWindow", classBytes("org.kde.kate"), 2, "kde5");
+    const otherAppWindow = makeWindow("otherAppWindow", classBytes("org.kde.konsole"), 4, "kde5");
+    const env = loadScript({ shape: "kde5", windows: [mainWindow, upperWindow, editorWindow, otherAppWindow],
+        initialActive: otherAppWindow });
+    env.activate(mainWindow);
+    check("classAsBytes", ["upperWindow", "mainWindow"], env.record.assignments,
+        { ok: env.record.errors.length === 0, why: env.record.errors[0] });
+});
+
+// Scenario 20: a property the script can't read is reported with debugMode off, once and not at every switch.
+const unreadableProperties = {
+    "class missing": window => { delete window.resourceClass; },
+    "class without text": window => { window.resourceClass = new ArrayBuffer(4); },
+    "desktops missing": window => { delete window.desktops; },
+    "desktops without includes": window => { window.desktops = { length: 1, 0: mainDesktop }; },
+    "activities missing": window => { delete window.activities; },
+    "activities without includes": window => { window.activities = { length: 0 }; },
+    "stackingOrder missing": window => { delete window.stackingOrder; },
+};
+for (const problem of Object.keys(unreadableProperties)) {
+    const name = "reportedOnce " + problem;
+    guarded(name, () => {
+        const oneWindow = makeWindow("oneWindow", "firefox", 1, "kde6");
+        const nextWindow = makeWindow("nextWindow", "firefox", 2, "kde6");
+        const otherAppWindow = makeWindow("otherAppWindow", "konsole", 3, "kde6");
+        for (const window of [oneWindow, nextWindow]) unreadableProperties[problem](window);
+        const env = loadScript({ shape: "kde6", debugMode: false, windows: [oneWindow, nextWindow, otherAppWindow],
+            initialActive: otherAppWindow });
+        for (const window of [oneWindow, otherAppWindow, nextWindow, oneWindow, otherAppWindow, oneWindow]) env.activate(window);
+        const prefixed = env.record.errors.filter(text => text.startsWith("applicationswitcher: "));
+        check(name, ["1 report"], [prefixed.length + " report" + (prefixed.length === 1 ? "" : "s: " + prefixed.join(" / "))]);
+    });
+}
+
+// Scenario 21: ordinary situations print nothing: no active window, a window with an empty class.
+for (const shape of ["kde6", "kde5"]) {
+    const name = "ordinaryStaysQuiet " + shape;
+    guarded(name, () => {
+        const namelessWindow = makeWindow("namelessWindow", "", 1, shape);
+        const mainWindow = makeWindow("mainWindow", "firefox", 2, shape);
+        const env = loadScript({ shape, windows: [namelessWindow, mainWindow], initialActive: null });
+        for (const window of [null, mainWindow, namelessWindow, null, mainWindow]) env.activate(window);
+        check(name, ["mainWindow", "mainWindow"], env.record.assignments,
+            { ok: env.record.errors.length === 0, why: env.record.errors[0] });
+    });
+}
+
+// Scenario 22: a window that opened without the focus is raised with its app, a closed one or a menu is not,
 // and opening a window raises nothing.
 for (const shape of ["kde6", "kde5"]) {
     const name = "openedUnfocused " + shape;
